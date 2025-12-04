@@ -1,0 +1,1163 @@
+---
+title: "Untitled"
+author: "Brandon De Jesus"
+date: "2025-11-27"
+output: html_document
+runtime: shiny
+---
+
+```{r packages, include=FALSE}
+#install.packages("dplyr")
+#install.packages("ggplot2")
+#install.packages("tidyverse")
+#install.packages("readr")
+#install.packages("scales")
+#install.packages("forcats")
+#install.packages("ggpattern")
+#install.packages("remotes")
+#remotes::install_github("hrbrmstr/waffle")
+#install.packages("patchwork")
+#install.packages("camcorder")
+#install.packages("showtext")
+#install.packages("ggtext")
+#install.packages("sysfonts")
+#install.packages("stringr")
+#install.packages("packcircles")
+#install.packages("shiny")
+#install.packages("plotly")
+#install.packages("bslib")
+#install.packages("gganimate")
+
+library(packcircles)
+library(waffle)
+library(dplyr) 
+library(ggplot2)
+library(tidyverse)
+library(readr)
+library(scales)
+library(forcats)
+library(grid)
+library(ggpattern)
+library(patchwork)
+library(camcorder)
+library(showtext)
+library(ggtext)
+library(sysfonts)
+library(stringr)
+library(shiny)
+library(plotly)
+library(bslib)
+library(gganimate)
+
+census_16_metro <- read.csv("census_16_metro.csv")
+census_16_other <- read.csv("census_16_other.csv")
+census_21_metro <- read.csv("census_21_metro.csv")
+census_21_other <- read.csv("census_21_other.csv")
+
+```
+
+
+```{r setup, include=FALSE}
+keep_vars <- c(
+  "EFDecile","SHELCO","HHInc_AT","WEIGHT", "TENUR", "WRKACT","LFACT","CMA",
+  "PR", "TotInc_AT", "HDGREE", "AGEGRP", "CFSTAT", "COW", "NAICS", "DPGRSUM"
+)
+
+census_16 <- census_16_metro %>% select(keep_vars)
+census_21 <- census_21_metro %>% select(keep_vars)
+census_16_other_s <- census_16_other %>% select(keep_vars)
+census_21_other_s <- census_21_other %>% select(keep_vars)
+
+census_16$Year <- 2016
+census_21$Year <- 2021
+census_16_other_s$Year <- 2016
+census_21_other_s$Year <- 2021
+
+
+census <- bind_rows(census_16, census_21, census_16_other_s, census_21_other_s)
+
+census <- census %>%
+  filter(
+    !TotInc_AT %in% c(1, -1, 99999999, 88888888),
+    TotInc_AT > 0,
+    !is.na(TotInc_AT)
+  ) %>% 
+  mutate(
+    SHELCO = ifelse(SHELCO <= 0, NA_real_, SHELCO),
+    STIR = (SHELCO * 12) / TotInc_AT,
+    tier = case_when(
+      is.na(STIR)      ~ NA_character_,
+      STIR < 0.30      ~ "Affordable (<30%)",
+      STIR < 0.50      ~ "Some Financial Strain (30-49%)",
+      TRUE             ~ "Unaffordable (>=50%)"
+    ),
+    CMAS = case_when(
+      CMA == 535 ~ "Toronto",
+      CMA == 462 ~ "Montréal",
+      CMA == 933 ~ "Vancouver",
+      CMA == 505 ~ "Ottawa–Gatineau",
+      CMA == 825 ~ "Calgary",
+      CMA == 835 ~ "Edmonton",
+      CMA == 602 ~ "Winnipeg",
+      CMA == 421 ~ "Québec",
+      CMA == 537 ~ "Hamilton",
+      CMA == 541 ~ "Waterloo",
+      TRUE ~ NA_character_
+    )
+  )
+
+census2 <- census %>%
+  mutate(
+    Year = as.integer(Year),
+    STIR = as.numeric(STIR),
+    TENURE = case_when(
+      TENUR == 2 ~ "Renters",
+      TENUR == 1 ~ "Owners",
+      TENUR == 8 ~ NA_character_,
+      TRUE ~ NA_character_
+    ),
+    TENURE = factor(TENURE, levels = c("Renters", "Owners")),
+    EDU = case_when(
+      HDGREE %in% c(1, 99)        ~ "No formal education",
+      HDGREE == 2                 ~ "High School (secondary)",
+      HDGREE %in% c(3,4,5,6,7)    ~ "CEGEP (2 Years)",
+      HDGREE %in% c(8,9,10)       ~ "University (Undergrad)",
+      HDGREE %in% c(11,12,13)     ~ "Graduate School (Masters)",
+      HDGREE == 88                ~ NA_character_,
+      TRUE ~ NA_character_
+    ),
+    EDU = factor(
+      EDU,
+      levels = c(
+        "No formal education",
+        "High School (secondary)",
+        "CEGEP (2 Years)",
+        "University (Undergrad)",
+        "Graduate School (Masters)"
+      )
+    ),
+    INCOME = case_when(
+      HHInc_AT %in% 1:8   ~ "Under $20,000",
+      HHInc_AT %in% 9:12  ~ "$20,000 to $39,999",
+      HHInc_AT %in% 13:16 ~ "$40,000 to $59,999",
+      HHInc_AT %in% 17:20 ~ "$60,000 to $79,999",
+      HHInc_AT %in% 21:24 ~ "$80,000 to $99,999",
+      HHInc_AT %in% 25:28 ~ "$100,000 to $149,999",
+      HHInc_AT %in% 29:30 ~ "$150,000 to $199,999",
+      HHInc_AT %in% 31:32 ~ "$200,000 and over",
+      HHInc_AT == 88      ~ NA_character_,
+      TRUE                ~ NA_character_
+    ),
+    INCOME = factor(
+      INCOME,
+      levels = c(
+        "Under $20,000",
+        "$20,000 to $39,999",
+        "$40,000 to $59,999",
+        "$60,000 to $79,999",
+        "$80,000 to $99,999",
+        "$100,000 to $149,999",
+        "$150,000 to $199,999",
+        "$200,000 and over"
+      )
+    ),
+    INDUSTRY_GROUP = case_when(
+      NAICS %in% c(1, 2, 11, 21) ~ "Agriculture & Resource Extraction",
+      NAICS %in% c(3, 4, 22, 23) ~ "Utilities & Construction",
+      NAICS %in% c(5, 31, 32, 33) ~ "Manufacturing",
+      NAICS %in% c(6, 7, 41, 44, 45) ~ "Trade (Wholesale + Retail)",
+      NAICS %in% c(8, 48, 49) ~ "Transportation & Warehousing",
+      NAICS %in% c(9, 52, 53, 55) ~ "Finance/Business",
+      NAICS %in% c(10, 11, 12, 51, 54, 56) ~ "Technical & Administrative Support",
+      NAICS %in% c(13, 14, 61, 62) ~ "Education, Health & Social Assistance",
+      NAICS %in% c(15, 16, 17, 18, 71, 72, 81) ~ "Arts, Recreation & Other Services",
+      NAICS %in% c(19, 91) ~ "Public Administration",
+      NAICS %in% c(88, 99, 888, 999) ~ NA_character_,
+      TRUE ~ NA_character_
+    ),
+    INDUSTRY_GROUP = factor(
+      INDUSTRY_GROUP,
+      levels = c(
+        "Agriculture & Resource Extraction",
+        "Utilities & Construction",
+        "Manufacturing",
+        "Trade (Wholesale + Retail)",
+        "Transportation & Warehousing",
+        "Finance/Business",
+        "Technical & Administrative Support",
+        "Education, Health & Social Assistance",
+        "Arts, Recreation & Other Services",
+        "Public Administration"
+      )
+    )
+  ) %>%
+  filter(
+    !is.na(Year), Year %in% c(2016, 2021),
+    !is.na(STIR), STIR < 1
+  )
+
+```
+
+
+```{r dashboard, echo=FALSE, message=FALSE, warning=FALSE}
+empty_plot <- function(msg = "No data") {
+  ggplot() +
+    annotate("text", x = 0, y = 0, label = msg, size = 5) +
+    xlim(-1, 1) + ylim(-1, 1) +
+    theme_void()
+}
+
+# P1
+make_tenure_anim_plot <- function(d, cma_label = "All CMAs") {
+  if (nrow(d) == 0) return(NULL)
+
+  dd <- d %>%
+    filter(!is.na(Year), Year %in% c(2016, 2021),
+           !is.na(TENURE), !is.na(STIR), STIR < 1) %>%
+    mutate(w = if ("WEIGHT" %in% names(.)) WEIGHT else 1) %>%
+    filter(!is.na(w)) %>%
+    group_by(Year, TENURE) %>%
+    summarise(
+      w_sum = sum(w, na.rm = TRUE),
+      AVG_STIR = ifelse(w_sum > 0, sum(STIR * w, na.rm = TRUE) / w_sum, NA_real_),
+      .groups = "drop"
+    ) %>%
+    mutate(
+      AVG_STIR_pct = 100 * AVG_STIR,
+      TENURE = factor(as.character(TENURE), levels = c("Renters", "Owners")),
+      Year = as.integer(Year),
+      Year_lab = factor(Year, levels = c(2016, 2021), labels = c("2016", "2021"))
+    )
+
+  if (nrow(dd) == 0) return(NULL)
+
+  y_max <- suppressWarnings(max(dd$AVG_STIR_pct, na.rm = TRUE))
+  if (!is.finite(y_max)) y_max <- 1
+  y_lim <- max(35, y_max * 1.20)
+
+  ggplot(dd, aes(x = TENURE, y = AVG_STIR_pct, fill = TENURE)) +
+    geom_col(width = 0.62, color = "white", linewidth = 0.6, na.rm = TRUE) +
+    geom_text(
+      aes(label = ifelse(is.na(AVG_STIR_pct), "", paste0(round(AVG_STIR_pct, 1), "%"))),
+      vjust = -0.35, fontface = "bold", size = 5, color = "#111111", na.rm = TRUE
+    ) +
+    scale_y_continuous(
+      labels = function(x) paste0(x, "%"),
+      limits = c(0, y_lim),
+      expand = expansion(mult = c(0, 0.08))
+    ) +
+    scale_fill_manual(values = c("Renters" = "#3182bd", "Owners" = "#de2d26"), guide = "none") +
+    labs(
+      title = "Average STIR by Tenure - {closest_state}",
+      subtitle = paste0("CMA: ", cma_label, " | Animation transitions from 2016 to 2021 (weighted avg STIR)."),
+      x = NULL,
+      y = "Average STIR (%)"
+    ) +
+    theme_minimal(base_size = 14) +
+    theme(
+      plot.title = element_text(face = "bold", size = 16),
+      plot.subtitle = element_text(size = 11.5, color = "grey20", face = "italic"),
+      panel.grid.major.x = element_blank(),
+      panel.grid.minor = element_blank(),
+      panel.grid.major.y = element_line(color = "grey88", linewidth = 0.5),
+      panel.background = element_rect(fill = "#fbf9f4", color = "#fbf9f4"),
+      plot.background = element_rect(fill = "#fbf9f4", color = "#fbf9f4")
+    ) +
+    transition_states(
+      Year_lab,
+      transition_length = 4,
+      state_length = 2
+    ) +
+    ease_aes("sine-in-out")
+}
+
+# P2
+make_decile_burdened_plot <- function(d, year_val = 2016, cma_label = "All CMAs") {
+  if (nrow(d) == 0) return(empty_plot("No decile data for this selection"))
+
+  year_val <- as.integer(year_val)
+  is_2021 <- identical(year_val, 2021L)
+
+  bar_col <- if (identical(year_val, 2016L)) "#3182bd" else "#de2d26"
+
+  dd <- d %>%
+    dplyr::filter(Year == year_val) %>%
+    dplyr::mutate(
+      burdened = as.integer(STIR > 0.30),
+      w = if ("WEIGHT" %in% names(.)) WEIGHT else 1
+    ) %>%
+    dplyr::filter(!is.na(EFDecile), EFDecile >= 1, EFDecile <= 10, !is.na(w)) %>%
+    dplyr::group_by(EFDecile) %>%
+    dplyr::summarise(
+      pct_burdened = 100 * sum(w * burdened, na.rm = TRUE) / sum(w, na.rm = TRUE),
+      .groups = "drop"
+    ) %>%
+    dplyr::mutate(
+      EFDecile = factor(EFDecile, levels = 1:10),
+      pct_lab = paste0(round(pct_burdened, 1), "%"),
+      text = paste0(
+        "<b>Income Decile ", as.character(EFDecile), "</b>",
+        "<br>Year: ", year_val,
+        "<br>CMA: ", cma_label,
+        "<br>% Burdened (STIR > 30%): ", pct_lab
+      )
+    )
+
+  if (nrow(dd) == 0) return(empty_plot("No valid decile rows after filtering."))
+
+  y_max <- suppressWarnings(max(dd$pct_burdened, na.rm = TRUE))
+  if (!is.finite(y_max)) y_max <- 1
+  y_lim <- max(35, y_max * 1.25)
+
+  p <- ggplot2::ggplot(dd, ggplot2::aes(x = EFDecile, y = pct_burdened, text = text)) +
+    ggplot2::geom_col(
+      width = 0.75,
+      fill = bar_col,
+      color = if (is_2021) "grey10" else "white",
+      linewidth = 0.6
+    ) +
+    ggplot2::geom_hline(yintercept = 30, linetype = "dashed", linewidth = 0.5, color = "grey55") +
+    ggplot2::scale_y_continuous(
+      labels = function(x) paste0(x, "%"),
+      limits = c(0, y_lim),
+      expand = ggplot2::expansion(mult = c(0.01, 0.08))
+    ) +
+    ggplot2::labs(
+      title = "Share of Burdened Households by Income Decile",
+      subtitle = paste0("CMA: ", cma_label, " | Year: ", year_val, " | Hover bars to see the % burdened."),
+      x = "Income decile (1 = lowest income, 10 = highest income)",
+      y = "% burdened households (STIR > 30%)"
+    ) +
+    ggplot2::theme_minimal(base_size = 11) +
+    ggplot2::theme(
+      panel.grid.major.x = ggplot2::element_blank(),
+      panel.grid.minor = ggplot2::element_blank(),
+      panel.grid.major.y = ggplot2::element_line(color = "grey88", linewidth = 0.5),
+      plot.title = ggplot2::element_text(face = "bold", size = 12.5),
+      plot.subtitle = ggplot2::element_text(size = 10, color = "grey20", face = "italic"),
+      panel.background = ggplot2::element_rect(fill = "#fbf9f4", color = "#fbf9f4"),
+      plot.background = ggplot2::element_rect(fill = "#fbf9f4", color = "#fbf9f4")
+    )
+
+  if (is_2021) {
+    bar_w <- 0.75
+    hw <- bar_w / 2
+
+    slope_k <- y_lim / 10
+    stripe_step <- max(2.0, y_lim / 18)
+    ds <- stripe_step / slope_k
+
+    stripe_df <- dplyr::bind_rows(lapply(seq_len(nrow(dd)), function(i) {
+      x <- as.numeric(dd$EFDecile[i])
+      ytop <- dd$pct_burdened[i]
+      if (!is.finite(ytop) || ytop <= 0) return(NULL)
+
+      xmin <- x - hw
+      xmax <- x + hw
+
+      s_vals <- seq(xmin - ytop / slope_k, xmax, by = ds)
+
+      segs <- lapply(s_vals, function(s) {
+        pts <- list()
+
+        xb <- s
+        if (is.finite(xb) && xb >= xmin && xb <= xmax) pts <- append(pts, list(c(xb, 0)))
+
+        xt <- s + ytop / slope_k
+        if (is.finite(xt) && xt >= xmin && xt <= xmax) pts <- append(pts, list(c(xt, ytop)))
+
+        yl <- slope_k * (xmin - s)
+        if (is.finite(yl) && yl >= 0 && yl <= ytop) pts <- append(pts, list(c(xmin, yl)))
+
+        yr <- slope_k * (xmax - s)
+        if (is.finite(yr) && yr >= 0 && yr <= ytop) pts <- append(pts, list(c(xmax, yr)))
+
+        if (length(pts) < 2) return(NULL)
+
+        key <- vapply(pts, \(p) paste0(round(p[1], 6), "_", round(p[2], 6)), character(1))
+        pts <- pts[!duplicated(key)]
+        if (length(pts) < 2) return(NULL)
+
+        p1 <- pts[[1]]; p2 <- pts[[2]]
+        data.frame(x = p1[1], y = p1[2], xend = p2[1], yend = p2[2])
+      })
+
+      dplyr::bind_rows(segs)
+    }))
+
+    if (nrow(stripe_df) > 0) {
+      p <- p +
+        ggplot2::geom_segment(
+          data = stripe_df,
+          ggplot2::aes(x = x, y = y, xend = xend, yend = yend),
+          inherit.aes = FALSE,
+          color = "white",
+          alpha = 0.80,
+          linewidth = 0.60
+        )
+    }
+  }
+
+  p
+}
+
+# P3
+make_industry_slope <- function(d, cma_label = "All CMAs") {
+
+  if (!all(c("INDUSTRY_GROUP","WEIGHT","Year","STIR") %in% names(d))) {
+    return(empty_plot("Missing data for this plot"))
+  }
+
+  industry <- d %>%
+    filter(!is.na(Year), Year %in% c(2016, 2021),
+           !is.na(STIR), STIR < 1,
+           !is.na(INDUSTRY_GROUP), !is.na(WEIGHT)) %>%
+    group_by(Year, INDUSTRY_GROUP) %>%
+    summarise(
+      w_sum = sum(WEIGHT, na.rm = TRUE),
+      AVG_STIR = ifelse(w_sum > 0, sum(STIR * WEIGHT, na.rm = TRUE) / w_sum, NA_real_),
+      .groups = "drop"
+    ) %>%
+    mutate(AVG_STIR_pct = AVG_STIR * 100) %>%
+    filter(!is.na(AVG_STIR_pct), is.finite(AVG_STIR_pct))
+
+  if (nrow(industry) == 0) return(empty_plot("No valid industry rows after filtering"))
+
+  order_2021 <- industry %>%
+    filter(Year == 2021) %>%
+    arrange(desc(AVG_STIR_pct)) %>%
+    pull(INDUSTRY_GROUP) %>% as.character() %>% unique()
+
+  if (length(order_2021) == 0) {
+    order_2021 <- industry %>%
+      group_by(INDUSTRY_GROUP) %>%
+      summarise(m = mean(AVG_STIR_pct), .groups = "drop") %>%
+      arrange(desc(m)) %>%
+      pull(INDUSTRY_GROUP) %>% as.character() %>% unique()
+  }
+
+  order_2021 <- order_2021[!is.na(order_2021)]
+
+  industry <- industry %>%
+    mutate(
+      INDUSTRY_GROUP = factor(as.character(INDUSTRY_GROUP), levels = order_2021),
+      Year = as.integer(Year)
+    )
+
+  ggplot(industry, aes(x = INDUSTRY_GROUP, y = AVG_STIR_pct)) +
+    geom_line(aes(group = INDUSTRY_GROUP), linewidth = 0.6, color = "grey70") +
+    geom_point(
+      aes(
+        color = factor(Year),
+        fill = factor(Year),
+        text = paste0(
+          "<b>", as.character(INDUSTRY_GROUP), "</b>",
+          "<br>CMA: ", cma_label,
+          "<br>Year: ", Year,
+          "<br>Avg STIR: ", round(AVG_STIR_pct, 1), "%"
+        )
+      ),
+      shape = 21, size = 3.2, stroke = 1.6
+    ) +
+    scale_color_manual(
+      values = c("2016" = "#3182bd", "2021" = "#de2d26"),
+      name = "Year",
+      labels = c("2016", "2021")
+    ) +
+    scale_fill_manual(
+      values = c("2016" = "#3182bd", "2021" = "white"),
+      guide = "none"
+    ) +
+    geom_hline(yintercept = 30, linetype = "dashed", linewidth = 0.5, color = "grey60") +
+    labs(
+      title = "Changes in Average STIR Across Industry Groups (2016 vs 2021)",
+      subtitle = paste0("CMA: ", cma_label, " | Hover over a point for exact values. Dashed line marks 30% burden threshold."),
+      x = "Industry Sectors (Types of Jobs)",
+      y = "Average STIR (%)"
+    ) +
+    theme_minimal(base_size = 11) +
+    theme(
+      panel.grid.major.y = element_blank(),
+      panel.grid.major.x = element_line(color = "grey85", linewidth = 0.4),
+      legend.position = "top",
+      axis.text.y = element_text(size = 9.5, margin = margin(r = -4)),
+      axis.title.y = element_text(margin = margin(r = 10)),
+      plot.title = element_text(face = "bold", size = 12.5),
+      plot.subtitle = element_text(size = 10, color = "grey20", face = "italic"),
+      panel.background = element_rect(fill = "#fbf9f4", color = "#fbf9f4"),
+      plot.background = element_rect(fill = "#fbf9f4", color = "#fbf9f4")
+    ) +
+    coord_flip()
+}
+
+# P4
+build_waffle_for_year <- function(waf, year_val, base_tiles = 100L, cma_label = "All CMAs") {
+  waf <- waf %>%
+    mutate(Year = as.integer(Year)) %>%
+    filter(Year == as.integer(year_val))
+
+  if (nrow(waf) == 0) return(empty_plot(paste0("No rows for ", year_val)))
+
+  shares2 <- waf %>%
+    filter(STIR > 0.30) %>%
+    group_by(EDU) %>%
+    summarise(burdened = sum(WEIGHT, na.rm = TRUE), .groups = "drop") %>%
+    mutate(
+      share = burdened / sum(burdened),
+      share_lab = percent(share, accuracy = 1),
+      EDU_chr = as.character(EDU),
+      EDU_wrapped = str_wrap(EDU_chr, width = 18),
+      EDU_wrapped = gsub("\n", "<br>", EDU_wrapped),
+      EDU_lab = paste0(
+        "<b>", EDU_wrapped, "</b><br>",
+        "<span style='font-size:12pt; color:#c0c0c0;'>", share_lab, "</span>"
+      )
+    ) %>%
+    arrange(desc(share))
+
+  if (nrow(shares2) == 0) return(empty_plot("No burdened education availabl"))
+
+  alloc <- shares2 %>%
+    mutate(raw = share * base_tiles,
+           tiles = floor(raw),
+           rem = raw - tiles)
+
+  leftover <- base_tiles - sum(alloc$tiles, na.rm = TRUE)
+  if (leftover > 0) {
+    bump <- order(alloc$rem, decreasing = TRUE)[seq_len(leftover)]
+    alloc$tiles[bump] <- alloc$tiles[bump] + 1L
+  }
+  alloc <- alloc %>% mutate(tiles = pmax(0L, as.integer(tiles)))
+
+  waffle_df <- alloc %>%
+    transmute(
+      EDU, EDU_lab,
+      Share = tiles,
+      Remainder = base_tiles - tiles
+    ) %>%
+    pivot_longer(c(Share, Remainder), names_to = "type", values_to = "percent") %>%
+    mutate(
+      type = factor(type, levels = c("Share", "Remainder")),
+      EDU_lab = fct_relevel(EDU_lab, alloc$EDU_lab),
+      percent = as.integer(coalesce(percent, 0L))
+    )
+
+  if (year_val == 2016) {
+    main_col <- "#0096FF"; dark_col <- "#003366"; bg <- "#222725"
+  } else {
+    main_col <- "#f72585"; dark_col <- "#4F0325"; bg <- "#222725"
+  }
+
+  ggplot(waffle_df, aes(fill = type, values = percent)) +
+    geom_waffle(na.rm = TRUE, n_rows = 4, flip = FALSE, size = 0.33, colour = "white") +
+    facet_wrap(~EDU_lab, ncol = 1, strip.position = "left") +
+    coord_equal() +
+    labs(
+      title = paste0("Burdened Households (STIR > 30%) by Education:\n", year_val, " | ", cma_label),
+      fill = "Each square represents 1% of burdened households\n(within the selected year/CMA)"
+    ) +
+    scale_fill_manual(
+      values = c("Share" = main_col, "Remainder" = dark_col),
+      labels = c(
+        "Share" = "Respective education group's share",
+        "Remainder" = "Remaining share"
+      )
+    ) +
+    guides(fill = guide_legend(title.position = "top")) +
+    theme_void() +
+    theme(
+      legend.position = "bottom",
+      legend.title = element_text(color = "white", face = "bold", size = 10),
+      legend.text = element_text(color = "white", size = 9.5),
+      legend.key = element_rect(fill = bg, color = NA),
+      legend.background = element_rect(fill = bg, color = NA),
+      plot.background = element_rect(fill = bg, color = NA),
+      panel.background = element_rect(fill = bg, color = NA),
+      strip.text = element_markdown(
+        hjust = 1, vjust = 0.5, size = 10,
+        margin = margin(r = 5, l = 10, unit = "pt"),
+        lineheight = 0.9, color = "white"
+      ),
+      plot.title = element_text(size = 12, face = "bold",
+                                margin = margin(6, 6, 8, 6), color = "white"),
+      strip.placement = "outside"
+    )
+}
+
+
+
+ui <- fluidPage(
+  theme = bs_theme(version = 5),
+  tags$style(HTML("
+    body { background: #f5f1e6; }
+    .frame {
+      max-width: 1200px;
+      width: calc(100% - 40px);
+      margin: 28px auto;
+      border: 3px solid #111;
+      background: #f8f6ef;
+      padding: 18px;
+      box-shadow: 0 8px 22px rgba(0,0,0,0.10);
+    }
+    .inner { border: 3px solid #111; padding: 16px; background: #fbfaf4; }
+    .leftBox, .rightColBox { border: 2px solid #111; background: #fffdf7; padding: 14px; height: 100%; }
+    .title { font-weight: 800; letter-spacing: 0.5px; margin-bottom: 10px; }
+
+    /* Bigger AVG STIR box + contents */
+    .stirBox { border: 2px solid #111; background: #fffdf7; padding: 20px; margin-bottom: 10px; min-height: 320px; }
+    .bigText { font-size: 28px; font-weight: 900; }
+
+    .metricRow { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 8px; }
+    .metricPill { border: 2px solid #111; border-radius: 16px; padding: 14px 16px; background: #fff; min-width: 270px; }
+    .pillTop { display:flex; align-items:baseline; justify-content:space-between; gap: 12px; }
+    .pillYear { font-size: 16px; font-weight: 900; letter-spacing: 0.2px; }
+    .metricValue { font-size: 28px; font-weight: 900; }
+    .pillSub { font-size: 13.5px; opacity: 0.82; margin-top: 6px; }
+    .pill-affordable { border-color: #1b7a3a; color: #1b7a3a; }
+    .pill-unaffordable { border-color: #b42318; color: #b42318; }
+
+    .btn-outline-dark { border-width: 2px; font-weight: 800; padding: 10px 16px; font-size: 15px; }
+    .note { font-size: 13px; opacity: 0.85; margin-top: 10px; line-height: 1.25; }
+
+    /* Center Explore button under AVG STIR box */
+    .exploreWrap { display:flex; justify-content:center; margin-top: 12px; }
+
+    .vizHead { display:flex; align-items:center; justify-content:space-between; gap: 14px; margin-bottom: 10px; }
+    .vizTitle { font-weight: 800; font-size: 18px; margin: 0; }
+    .vizSub { opacity: 0.8; margin: 2px 0 0 0; font-size: 12.5px; line-height: 1.25; }
+    .vizCard { border: 2px solid #111; background: #fffdf7; border-radius: 16px; padding: 6px; margin: 6px; }
+
+    .navWrap { display:flex; align-items:center; gap: 10px; }
+    .navBtn { width: 42px; height: 42px; border: 2px solid #111; border-radius: 999px;
+              background: #fff; font-size: 18px; font-weight: 900;
+              display:flex; align-items:center; justify-content:center; padding: 0; }
+    .navBtn:active { transform: translateY(1px); }
+    .navBtnDisabled { opacity: 0.35; cursor: not-allowed; }
+    .stepPill { border: 2px solid #111; border-radius: 999px; padding: 8px 10px; background:#fff;
+                font-weight: 800; font-size: 12px; }
+    .waffleBar { margin: 8px 10px 0 10px; }
+  ")),
+
+  div(class="frame",
+      tabsetPanel(
+        id = "mainTabs",
+
+        tabPanel(
+          "Dashboard",
+          div(class="inner",
+              fluidRow(
+                column(
+                  5,
+                  div(class="leftBox",
+                      div(class="title","Filters"),
+                      selectInput("cma", "Census Metropolitan Area (CMA)", choices = NULL),
+                      selectInput("edu", "Education", choices = NULL),
+                      selectInput("tenure", "Tenure Type", choices = NULL),
+                      selectInput("income2", "Household After Tax Income", choices = NULL),
+                      selectInput("industry", "Industry Sector", choices = NULL),
+
+                      actionButton(
+                        "reset_filters",
+                        "Reset (All filters)",
+                        class = "btn btn-outline-dark",
+                        style = "width:100%; margin-top:10px;"
+                      ),
+
+                      tags$div(
+                        style="opacity:0.75; margin-top:8px;",
+                        "Tip: Press the reset button to quickly revert every filter to All; this is handy when viewing the full data in the visualizations."
+                      )
+                  )
+                ),
+                column(
+                  7,
+                  div(class="rightColBox",
+                      div(class="stirBox",
+                          div(class="bigText","AVG STIR:"),
+                          uiOutput("avg_stir_text"),
+                          tags$hr(),
+                          tags$div(
+                            tags$b("Unaffordable:"), " STIR > 30%", tags$br(),
+                            tags$b("Affordable:"), " STIR <= 30%"
+                          ),
+                          tags$hr(),
+                          tags$div(class="note","STIR: Shelter-to-Income Ratio (Shelter Costs / After-Tax Income).")
+                      ),
+                      div(class="exploreWrap",
+                          actionButton("explore", "Explore Visualizations", class="btn btn-outline-dark")
+                      )
+                  )
+                )
+              )
+          )
+        ),
+
+        tabPanel(
+          "Visualizations",
+          div(class="inner",
+              div(class="vizHead",
+                  uiOutput("viz_text"),
+                  uiOutput("viz_nav")
+              ),
+              uiOutput("viz_controls"),
+              div(class="vizCard", uiOutput("active_plot_ui")),
+              actionButton("back", "Back to Dashboard", class="btn btn-outline-dark")
+          )
+        )
+      )
+  )
+)
+
+
+
+server <- function(input, output, session){
+
+  observe({
+    updateSelectInput(session, "cma",
+      choices = c("All"="All", "N/A"="__NA__", sort(unique(census2$CMAS))),
+      selected = "All"
+    )
+    updateSelectInput(session, "edu",
+      choices = c("All"="All", levels(census2$EDU)),
+      selected = "All"
+    )
+    updateSelectInput(session, "tenure",
+      choices = c("All"="All", "N/A"="__NA__", levels(census2$TENURE)),
+      selected = "All"
+    )
+    updateSelectInput(session, "income2",
+      choices = c("All"="All", "N/A"="__NA__", levels(census2$INCOME)),
+      selected = "All"
+    )
+    updateSelectInput(session, "industry",
+      choices = c("All"="All", "N/A"="__NA__", levels(census2$INDUSTRY_GROUP)),
+      selected = "All"
+    )
+  })
+
+  observeEvent(input$reset_filters, {
+    updateSelectInput(session, "cma", selected = "All")
+    updateSelectInput(session, "edu", selected = "All")
+    updateSelectInput(session, "tenure", selected = "All")
+    updateSelectInput(session, "income2", selected = "All")
+    updateSelectInput(session, "industry", selected = "All")
+
+    if (!is.null(input$tenure_cma)) updateSelectInput(session, "tenure_cma", selected = "All")
+    if (!is.null(input$decile_cma)) updateSelectInput(session, "decile_cma", selected = "All")
+    if (!is.null(input$industry_cma)) updateSelectInput(session, "industry_cma", selected = "All")
+    if (!is.null(input$waffle_cma)) updateSelectInput(session, "waffle_cma", selected = "All")
+  }, ignoreInit = TRUE)
+
+  filtered <- reactive({
+    d <- census2
+
+    if (!is.null(input$cma) && input$cma != "All") {
+      if (input$cma == "__NA__") d <- d %>% filter(is.na(CMAS)) else d <- d %>% filter(CMAS == input$cma)
+    }
+    if (!is.null(input$edu) && input$edu != "All") d <- d %>% filter(EDU == input$edu)
+
+    if (!is.null(input$tenure) && input$tenure != "All") {
+      if (input$tenure == "__NA__") d <- d %>% filter(is.na(TENURE)) else d <- d %>% filter(TENURE == input$tenure)
+    }
+    if (!is.null(input$income2) && input$income2 != "All") {
+      if (input$income2 == "__NA__") d <- d %>% filter(is.na(INCOME))
+      else d <- d %>% filter(INCOME == input$income2)
+    }
+    if (!is.null(input$industry) && input$industry != "All") {
+      if (input$industry == "__NA__") d <- d %>% filter(is.na(INDUSTRY_GROUP))
+      else d <- d %>% filter(INDUSTRY_GROUP == input$industry)
+    }
+
+    d
+  })
+
+  avg_by_year <- reactive({
+    filtered() %>%
+      group_by(Year) %>%
+      summarise(avg_stir = mean(STIR, na.rm = TRUE), n = dplyr::n(), .groups="drop")
+  })
+
+  output$avg_stir_text <- renderUI({
+    a <- avg_by_year()
+
+    year_box <- function(y){
+      row <- a %>% filter(Year == y)
+
+      if (nrow(row) == 0) {
+        return(div(class = "metricPill",
+                   tags$div(class="pillTop",
+                            tags$span(class = "pillYear", paste0(y, ":")),
+                            tags$span(class = "metricValue", "—")
+                   ),
+                   tags$div(class = "pillSub", "No observations")
+        ))
+      }
+
+      val <- row$avg_stir[1]
+      unaff <- val > 0.30
+      cls <- if (unaff) "metricPill pill-unaffordable" else "metricPill pill-affordable"
+      label <- ifelse(unaff, "Unaffordable", "Affordable")
+
+      div(class = cls,
+          tags$div(class="pillTop",
+                   tags$span(class = "pillYear", paste0(y, ":")),
+                   tags$span(class = "metricValue", percent(val, accuracy = 0.1))
+          ),
+          tags$div(class="pillSub",
+                   paste0(label, " | n=", format(row$n[1], big.mark = ",")))
+      )
+    }
+
+    div(class = "metricRow", year_box(2016), year_box(2021))
+  })
+
+  observeEvent(input$explore, { updateTabsetPanel(session, "mainTabs", selected="Visualizations") })
+  observeEvent(input$back, { updateTabsetPanel(session, "mainTabs", selected="Dashboard") })
+
+  step <- reactiveVal(1)
+  step_max <- 4
+  observeEvent(input$viz_prev, { if (step() > 1) step(step() - 1) })
+  observeEvent(input$viz_next, { if (step() < step_max) step(step() + 1) })
+
+  output$viz_nav <- renderUI({
+    s <- step()
+    prev_disabled <- (s <= 1)
+    next_disabled <- (s >= step_max)
+
+    prev_ui <- if (prev_disabled) {
+      tags$button(type = "button", class = "navBtn navBtnDisabled", disabled = TRUE, HTML("&#9664;"))
+    } else {
+      actionButton("viz_prev", label = HTML("&#9664;"), class = "navBtn")
+    }
+
+    next_ui <- if (next_disabled) {
+      tags$button(type = "button", class = "navBtn navBtnDisabled", disabled = TRUE, HTML("&#9654;"))
+    } else {
+      actionButton("viz_next", label = HTML("&#9654;"), class = "navBtn")
+    }
+
+    tags$div(class = "navWrap",
+             prev_ui,
+             tags$div(class = "stepPill", paste0("Viz ", s, "/", step_max)),
+             next_ui)
+  })
+
+  output$viz_text <- renderUI({
+    s <- step()
+    title <- switch(as.character(s),
+      "1" = "Average STIR by Tenure (Renters vs Owners) across 2016 vs 2021",
+      "2" = "Share of Burdened Households by Income Decile (2016 vs 2021)",
+      "3" = "Changes in Average STIR Across Industry Sectors (2016 vs 2021)",
+      "4" = "Burdened Households (STIR > 30%) by Education (2016 vs 2021)"
+    )
+    sub <- switch(as.character(s),
+      "1" = "Animated bars show avg STIR for Renters vs Owners, transitioning from 2016 to 2021.",
+      "2" = "Shows % of burdened households in each income decile",
+      "3" = "Slope plot connecting an industry's STIR average in 2016 vs 2021; dashed line marks 30% threshold.",
+      "4" = "Waffle plot highlights % of burdened households by education."
+    )
+
+    tags$div(
+      tags$div(class = "vizTitle", title),
+      tags$div(class = "vizSub", sub)
+    )
+  })
+
+  output$viz_controls <- renderUI({
+    if (step() == 1) {
+      div(
+        class = "waffleBar",
+        tags$div(
+          style = "display:flex; gap:16px; align-items:center; flex-wrap:wrap;",
+          selectInput(
+            "tenure_cma",
+            "Census Metropolitan Area (CMA)",
+            choices = c("All"="All", "N/A"="__NA__", sort(unique(census2$CMAS))),
+            selected = input$tenure_cma %||% "All",
+            width = "420px"
+          )
+        )
+      )
+    } else if (step() == 2) {
+      div(
+        class = "waffleBar",
+        tags$div(
+          style = "display:flex; gap:16px; align-items:center; flex-wrap:wrap;",
+          radioButtons(
+            "decile_year", NULL,
+            choices = c("2016" = 2016, "2021" = 2021),
+            selected = 2016, inline = TRUE
+          ),
+          selectInput(
+            "decile_cma",
+            "Census Metropolitan Area (CMA)",
+            choices = c("All" = "All", "N/A" = "__NA__", sort(unique(census2$CMAS))),
+            selected = input$decile_cma %||% "All",
+            width = "420px"
+          )
+        )
+      )
+    } else if (step() == 3) {
+      div(
+        class = "waffleBar",
+        tags$div(
+          style = "display:flex; gap:16px; align-items:center; flex-wrap:wrap;",
+          selectInput(
+            "industry_cma",
+            "Census Metropolitan Area (CMA)",
+            choices = c("All" = "All", "N/A" = "__NA__", sort(unique(census2$CMAS))),
+            selected = input$industry_cma %||% "All",
+            width = "420px"
+          )
+        )
+      )
+    } else if (step() == 4) {
+      div(
+        class = "waffleBar",
+        tags$div(
+          style = "display:flex; gap:16px; align-items:center; flex-wrap:wrap;",
+          radioButtons(
+            "waffle_year", NULL,
+            choices = c("2016" = 2016, "2021" = 2021),
+            selected = 2016, inline = TRUE
+          ),
+          selectInput(
+            "waffle_cma",
+            "Census Metropolitan Area (CMA)",
+            choices = c("All" = "All", "N/A" = "__NA__", sort(unique(census2$CMAS))),
+            selected = "All",
+            width = "360px"
+          )
+        )
+      )
+    } else {
+      NULL
+    }
+  })
+
+  df_tenure_anim <- reactive({
+    d <- census2
+
+    cma_sel <- input$tenure_cma %||% "All"
+    if (!is.null(cma_sel) && cma_sel != "All") {
+      if (cma_sel == "__NA__") d <- d %>% filter(is.na(CMAS)) else d <- d %>% filter(CMAS == cma_sel)
+    }
+
+    if (!is.null(input$edu) && input$edu != "All") d <- d %>% filter(EDU == input$edu)
+
+    if (!is.null(input$income2) && input$income2 != "All") {
+      if (input$income2 == "__NA__") d <- d %>% filter(is.na(INCOME))
+      else d <- d %>% filter(INCOME == input$income2)
+    }
+
+    if (!is.null(input$industry) && input$industry != "All") {
+      if (input$industry == "__NA__") d <- d %>% filter(is.na(INDUSTRY_GROUP))
+      else d <- d %>% filter(INDUSTRY_GROUP == input$industry)
+    }
+
+    d %>%
+      filter(!is.na(Year), Year %in% c(2016, 2021),
+             !is.na(STIR), STIR < 1,
+             !is.na(TENURE))
+  })
+
+  df_decile_top_controls <- reactive({
+    d <- census2
+
+    cma_sel <- input$decile_cma %||% "All"
+    if (!is.null(cma_sel) && cma_sel != "All") {
+      if (cma_sel == "__NA__") d <- d %>% filter(is.na(CMAS)) else d <- d %>% filter(CMAS == cma_sel)
+    }
+
+    yr <- as.integer(input$decile_year %||% 2016)
+
+    if (!is.null(input$edu) && input$edu != "All") d <- d %>% filter(EDU == input$edu)
+
+    if (!is.null(input$tenure) && input$tenure != "All") {
+      if (input$tenure == "__NA__") d <- d %>% filter(is.na(TENURE)) else d <- d %>% filter(TENURE == input$tenure)
+    }
+
+    if (!is.null(input$industry) && input$industry != "All") {
+      if (input$industry == "__NA__") d <- d %>% filter(is.na(INDUSTRY_GROUP))
+      else d <- d %>% filter(INDUSTRY_GROUP == input$industry)
+    }
+
+    d %>%
+      filter(!is.na(Year), Year == yr,
+             !is.na(STIR), STIR < 1,
+             !is.na(EFDecile), EFDecile >= 1, EFDecile <= 10,
+             !is.na(WEIGHT))
+  })
+
+  df_industry_topcma <- reactive({
+    d <- census2
+
+    cma_sel <- input$industry_cma %||% "All"
+    if (!is.null(cma_sel) && cma_sel != "All") {
+      if (cma_sel == "__NA__") d <- d %>% filter(is.na(CMAS)) else d <- d %>% filter(CMAS == cma_sel)
+    }
+
+    if (!is.null(input$edu) && input$edu != "All") d <- d %>% filter(EDU == input$edu)
+
+    if (!is.null(input$tenure) && input$tenure != "All") {
+      if (input$tenure == "__NA__") d <- d %>% filter(is.na(TENURE)) else d <- d %>% filter(TENURE == input$tenure)
+    }
+
+    if (!is.null(input$income2) && input$income2 != "All") {
+      if (input$income2 == "__NA__") d <- d %>% filter(is.na(INCOME))
+      else d <- d %>% filter(INCOME == input$income2)
+    }
+
+    if (!is.null(input$industry) && input$industry != "All") {
+      if (input$industry == "__NA__") d <- d %>% filter(is.na(INDUSTRY_GROUP))
+      else d <- d %>% filter(INDUSTRY_GROUP == input$industry)
+    }
+
+    d %>%
+      filter(!is.na(Year), Year %in% c(2016, 2021),
+             !is.na(STIR), STIR < 1,
+             !is.na(INDUSTRY_GROUP),
+             !is.na(WEIGHT))
+  })
+
+  df_education_waffle <- reactive({
+    d <- census2
+
+    cma_sel <- input$waffle_cma %||% "All"
+    if (!is.null(cma_sel) && cma_sel != "All") {
+      if (cma_sel == "__NA__") d <- d %>% filter(is.na(CMAS)) else d <- d %>% filter(CMAS == cma_sel)
+    }
+
+    if (!is.null(input$edu) && input$edu != "All") d <- d %>% filter(EDU == input$edu)
+
+    if (!is.null(input$tenure) && input$tenure != "All") {
+      if (input$tenure == "__NA__") d <- d %>% filter(is.na(TENURE)) else d <- d %>% filter(TENURE == input$tenure)
+    }
+
+    if (!is.null(input$income2) && input$income2 != "All") {
+      if (input$income2 == "__NA__") d <- d %>% filter(is.na(INCOME))
+      else d <- d %>% filter(INCOME == input$income2)
+    }
+
+    if (!is.null(input$industry) && input$industry != "All") {
+      if (input$industry == "__NA__") d <- d %>% filter(is.na(INDUSTRY_GROUP))
+      else d <- d %>% filter(INDUSTRY_GROUP == input$industry)
+    }
+
+    d %>%
+      filter(!is.na(Year), Year %in% c(2016, 2021),
+             !is.na(STIR), STIR < 1,
+             !is.na(EDU),
+             !is.na(WEIGHT))
+  })
+
+  output$active_plot_ui <- renderUI({
+    if (step() == 1) {
+      imageOutput("active_gif", height = "680px")
+    } else if (step() %in% c(2, 3)) {
+      plotlyOutput("active_plotly", height = "680px")
+    } else {
+      plotOutput("active_plot", height = "680px")
+    }
+  })
+
+  output$active_gif <- renderImage({
+    req(step() == 1)
+
+    d <- df_tenure_anim()
+
+    cma_lab <- input$tenure_cma %||% "All"
+    cma_lab <- if (cma_lab == "All") "All CMAs" else if (cma_lab == "__NA__") "N/A" else as.character(cma_lab)
+
+    if (nrow(d) == 0) {
+      png_file <- tempfile(fileext = ".png")
+      ggsave(png_file, plot = empty_plot("No valid tenure rows after filtering"), width = 10, height = 6, dpi = 120)
+      return(list(src = png_file, contentType = "image/png"))
+    }
+
+    p <- make_tenure_anim_plot(d, cma_label = cma_lab)
+    if (is.null(p)) {
+      png_file <- tempfile(fileext = ".png")
+      ggsave(png_file, plot = empty_plot("Not enough data"), width = 10, height = 6, dpi = 120)
+      return(list(src = png_file, contentType = "image/png"))
+    }
+
+    gif_file <- tempfile(fileext = ".gif")
+
+    if (requireNamespace("gifski", quietly = TRUE)) {
+      anim <- animate(p, nframes = 120, fps = 10, width = 980, height = 560, renderer = gifski_renderer())
+      anim_save(gif_file, animation = anim)
+      return(list(src = gif_file, contentType = "image/gif"))
+    } else if (requireNamespace("magick", quietly = TRUE)) {
+      anim <- animate(p, nframes = 120, fps = 10, width = 980, height = 560, renderer = magick_renderer())
+      anim_save(gif_file, animation = anim)
+      return(list(src = gif_file, contentType = "image/gif"))
+    } else {
+      png_file <- tempfile(fileext = ".png")
+      ggsave(png_file, plot = empty_plot("Install gifski or magick to render GIF animations"), width = 10, height = 6, dpi = 120)
+      return(list(src = png_file, contentType = "image/png"))
+    }
+  }, deleteFile = FALSE)
+
+  output$active_plotly <- renderPlotly({
+    s <- step()
+
+    if (s == 2) {
+      d <- df_decile_top_controls()
+      if (nrow(d) == 0) return(ggplotly(empty_plot("No valid decile rows after filtering")))
+
+      yr <- as.integer(input$decile_year %||% 2016)
+      cma_lab <- input$decile_cma %||% "All"
+      cma_lab <- if (cma_lab == "All") "All CMAs" else if (cma_lab == "__NA__") "N/A" else as.character(cma_lab)
+
+      p <- make_decile_burdened_plot(d, year_val = yr, cma_label = cma_lab)
+
+      return(
+        ggplotly(p, tooltip = "text") %>%
+          layout(hoverlabel = list(align = "left"))
+      )
+    }
+
+    if (s == 3) {
+      d <- df_industry_topcma()
+      if (nrow(d) == 0) return(ggplotly(empty_plot("No valid (non-missing) industry rows after filtering.")))
+
+      cma_lab <- input$industry_cma %||% "All"
+      cma_lab <- if (cma_lab == "All") "All CMAs" else if (cma_lab == "__NA__") "N/A" else as.character(cma_lab)
+
+      p <- make_industry_slope(d, cma_label = cma_lab)
+
+      return(
+        ggplotly(p, tooltip = "text") %>%
+          layout(hoverlabel = list(align = "left"))
+      )
+    }
+
+    ggplotly(empty_plot(""))
+  })
+
+  output$active_plot <- renderPlot({
+    req(step() == 4)
+
+    d <- df_education_waffle()
+    yr <- as.integer(input$waffle_year %||% 2016)
+
+    cma_lab <- input$waffle_cma %||% "All"
+    cma_lab <- if (cma_lab == "All") "All CMAs" else if (cma_lab == "__NA__") "N/A" else as.character(cma_lab)
+
+    if (nrow(d) == 0) return(empty_plot("No valid (non-missing) education rows after filtering."))
+    build_waffle_for_year(d, yr, cma_label = cma_lab)
+  }, res = 120)
+}
+
+shinyApp(ui, server)
+
+
+```
+
+
+
+
+
+
+
